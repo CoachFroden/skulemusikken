@@ -24,6 +24,22 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/apps/skulemusikken/members/$(request.auth.uid));
     }
 
+    // Public calendar metadata only. Private assignments stay under /duties.
+    function isSkulemusikkenAdmin() {
+      return isSkulemusikkenMember()
+        && get(/databases/$(database)/documents/apps/skulemusikken/members/$(request.auth.uid)).data.role == "admin";
+    }
+
+    match /apps/skulemusikken/schedule/{seasonId} {
+      allow read: if true;
+      allow create, update: if isSkulemusikkenAdmin()
+        && seasonId.matches('20[0-9]{2}-(var|haust)')
+        && request.resource.data.keys().hasOnly(['items', 'updatedAt'])
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 400;
+      allow delete: if false;
+    }
+
     match /apps/skulemusikken/duties/{dutyId} {
       allow read, create, update, delete: if isSkulemusikkenMember();
     }
@@ -38,3 +54,4 @@ service cloud.firestore {
     }
   }
 }
+
