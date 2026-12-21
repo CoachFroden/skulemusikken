@@ -10,7 +10,7 @@
   <title>Skulemusikken</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261105-3" />
+  <link rel="stylesheet" href="styles.css?v=20261221-1" />
 </head>
 <body>
   <header class="topbar" id="home">
@@ -60,7 +60,7 @@
     <section id="timelineSection" class="timeline-section" aria-labelledby="timelineTitle">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Hausten 2026</p>
+          <p class="eyebrow">Øvinger og arrangementer</p>
           <h2 id="timelineTitle">Terminliste</h2>
           <p class="muted">Øvinger, seminarer, konserter og vakter samlet på ett sted.</p>
         </div>
@@ -90,6 +90,7 @@
         <div><p class="eyebrow">Admin</p><h2>Import</h2></div>
       </div>
       <div class="admin-actions">
+        <button id="importScheduleBtn" class="primary-btn" type="button">Importer terminliste (Excel)</button>
         <button id="importDutyBtn" class="secondary-btn" type="button">Importer ordinære vakter</button>
         <button id="importEventBtn" class="secondary-btn" type="button">Importer arrangementvakter</button>
       </div>
@@ -178,7 +179,31 @@
     </form>
   </dialog>
 
+  <dialog id="scheduleImportDialog" class="schedule-import-dialog">
+    <form id="scheduleImportForm" class="dialog-form">
+      <div class="dialog-header"><div><p class="eyebrow">Admin</p><h2>Importer terminliste</h2></div><button id="closeScheduleImportBtn" type="button" class="icon-btn" aria-label="Lukk">×</button></div>
+      <p class="muted">Velg Excel-filen fra skulemusikklaget. Kontroller semester, datoer og aktiviteter før du lagrer.</p>
+      <label>Excel-fil<input id="scheduleFile" type="file" accept=".xlsx" /></label>
+      <div id="scheduleOptions" hidden>
+        <div class="two-column-fields">
+          <label>Semester<select id="scheduleSection"></select></label>
+          <label>År<input id="scheduleYear" type="number" min="2024" max="2099" step="1" /></label>
+        </div>
+        <p id="scheduleYearNote" class="muted small-text"></p>
+        <p id="scheduleCount" aria-live="polite"></p>
+        <label class="check-line"><input id="scheduleOnlyWarnings" type="checkbox" /> Vis bare rader med avvik</label>
+        <div id="schedulePreview" class="schedule-preview"></div>
+        <label class="check-line"><input id="scheduleWarningsAccepted" type="checkbox" /> Jeg har kontrollert datoer og eventuelle avvik i Excel-filen.</label>
+        <label class="check-line"><input id="scheduleOverwriteAssignments" type="checkbox" /> Oppdater eksisterende vaktfordeling med utfylte navn i Excel (tomme felt slettes aldri).</label>
+        <p class="muted small-text">Kommende aktiviteter i valgt semester erstattes av de valgte radene. Tidligere aktiviteter beholdes. Vaktnavn lagres privat i Firebase, ikke i den offentlige terminlisten.</p>
+      </div>
+      <p id="scheduleImportResult" class="import-result" role="status" aria-live="polite"></p>
+      <div class="dialog-actions"><button id="cancelScheduleImportBtn" class="secondary-btn" type="button">Lukk</button><button id="saveScheduleBtn" class="primary-btn" type="submit" disabled>Importer terminliste</button></div>
+    </form>
+  </dialog>
+
   <script src="firebase-config.js?v=20260826-3"></script>
-  <script type="module" src="app.js?v=20261105-3"></script>
+  <script type="module" src="app.js?v=20261221-1"></script>
 </body>
 </html>
+
