@@ -483,3 +483,22 @@ dialog::backdrop { background: rgba(7, 22, 38, .55); backdrop-filter: blur(3px);
 .future-timeline > summary { cursor: pointer; padding: 17px; font-weight: 700; list-style-position: inside; }
 .future-timeline[open] > summary { border-bottom: 1px solid rgba(128,128,128,.2); }
 .future-timeline > .timeline-list { padding: 12px; }
+
+
+/* Excel-import */
+.schedule-import-dialog { width:min(720px,94vw); max-height:90dvh; overflow:auto; }
+.schedule-import-dialog .dialog-form { min-width:0; }
+.schedule-import-dialog select { width:100%; padding:10px; border:1px solid #cbd5e1; border-radius:10px; font:inherit; background:white; }
+#scheduleOptions:not([hidden]) { display:grid; gap:12px; }
+.schedule-preview { display:grid; gap:10px; max-height:48dvh; overflow:auto; padding:3px; }
+.schedule-preview article { display:grid; gap:8px; border:1px solid #dce4eb; border-radius:12px; background:#f7f9fb; padding:12px; }
+.schedule-preview article.has-warning { border-color:#c58b24; background:#fffbef; }
+.schedule-preview article.excluded { opacity:.55; }
+.schedule-preview .row-title { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.schedule-preview .row-title strong { color:#062b54; }
+.schedule-preview .check-line, .schedule-import-dialog .check-line { display:flex; align-items:flex-start; gap:9px; font-weight:500; }
+.schedule-import-dialog .check-line input { width:18px; height:18px; margin:2px 0 0; flex:none; accent-color:#062b54; }
+.schedule-preview .warning-line { color:#865c10; font-size:.86rem; margin:0; }
+.schedule-preview .row-private { color:#526273; font-size:.85rem; overflow-wrap:anywhere; margin:0; }
+.schedule-import-dialog .small-text { font-size:.86rem; }
+.schedule-preview article[hidden] { display:none; }
