@@ -14,8 +14,12 @@ import {
   getFirestore,
   serverTimestamp,
   setDoc,
-  writeBatch
+  writeBatch,
+  onSnapshot,
+  runTransaction
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+
+import { readWorkbook, parseSection, suggestedYear, seasonKey, seasonForDate, prepareImport } from "./termin-import.js?v=20261221-1";
 
 const APP_ROOT = ["apps", "skulemusikken"];
 const $ = (selector) => document.querySelector(selector);
@@ -46,6 +50,9 @@ let db = null;
 let currentUser = null;
 let approvedUser = false;
 let currentRole = null;
+let schedules = new Map();
+let scheduleReadable = false;
+let privateRows = [];
 let duties = makeDefaultDuties();
 let eventDocs = new Map();
 let showPast = false;
@@ -55,8 +62,46 @@ function dutyDocument(date) { return doc(db, ...APP_ROOT, "duties", date); }
 function eventDocument(eventId) { return doc(db, ...APP_ROOT, "duties", `event-${eventId}`); }
 function memberDocument(uid) { return doc(db, ...APP_ROOT, "members", uid); }
 
+function scheduleCollection() { return collection(db, ...APP_ROOT, "schedule"); }
+function scheduleDocument(key) { return doc(db, ...APP_ROOT, "schedule", key); }
+function legacyEvent(base) {
+  const monthKey = base.date?.slice(0,7) || (base.id === "andeslepp-2026-09" ? "2026-09" : "");
+  return {kind:"event", ...base, monthKey};
+}
+function publicItems() {
+  const original = [
+    ...DEFAULT_DATES.map(date=>({kind:"duty",id:date,date,monthKey:date.slice(0,7),title:"Øving",time:"",details:""})),
+    ...BASE_EVENTS.map(legacyEvent)
+  ].filter(item=>!schedules.has(seasonForDate(item.date||item.monthKey)));
+  return [...original, ...[...schedules.values()].flat()];
+}
 function makeDefaultDuties() {
-  return DEFAULT_DATES.map(date => ({ id:date, date, hoved:"", junior:"", aspirant:"", styre:"" }));
+  return publicItems().filter(item=>item.kind==="duty").map(item=>({ ...item,hoved:"",junior:"",aspirant:"",styre:"" }));
+}
+function currentBaseEvents() { return publicItems().filter(item=>item.kind==="event"); }
+function seasonItems(key) { return publicItems().filter(item => seasonForDate(item.date||item.monthKey)===key); }
+function sanitizeSchedule(data,key) {
+  if (!Array.isArray(data?.items)) return [];
+  return data.items.filter(item=>item && ["duty","event"].includes(item.kind) && typeof item.id==="string" &&
+    /^[a-zA-Z0-9æøåÆØÅ_-]+$/.test(item.id) && typeof item.title==="string" &&
+    typeof item.monthKey==="string" && /^20\d{2}-\d{2}$/.test(item.monthKey) &&
+    (item.date===null||typeof item.date==="string"&&/^20\d{2}-\d{2}-\d{2}$/.test(item.date)) && seasonForDate(item.date||item.monthKey)===key &&
+    (item.kind !== "duty" || item.date===item.id)).map(item=>({
+      id:item.id,kind:item.kind,date:item.date,monthKey:item.monthKey,title:item.title,
+      time:typeof item.time==="string"?item.time:"",details:typeof item.details==="string"?item.details:""
+    }));
+}
+function listenPublicSchedule() {
+  onSnapshot(scheduleCollection(), snapshot=>{
+    scheduleReadable=true;
+    schedules=new Map(snapshot.docs.filter(entry=>/^20\d{2}-(var|haust)$/.test(entry.id)).map(entry=>[entry.id,sanitizeSchedule(entry.data(),entry.id)]));
+    duties=mergeDuties(privateRows);
+    render();
+    if(approvedUser)loadPrivateData().catch(console.error);
+  }, error=>{
+    scheduleReadable=false;
+    console.warn("Terminlisten i Firebase kunne ikke leses",error.code);
+  });
 }
 
 function parseDateOnly(value) {
@@ -91,7 +136,10 @@ function setAuthStatus(message, kind="info") {
 function mergeDuties(rows) {
   const map = new Map(makeDefaultDuties().map(row => [row.date, row]));
   rows.filter(row => row.date && !row.eventId).forEach(row => {
+    const base = map.get(row.date);
+    if (!base && schedules.has(seasonForDate(row.date)) && !row.manual) return;
     map.set(row.date, {
+      ...(base || {}),
       id:row.date,
       date:row.date,
       hoved:row.hoved || "",
@@ -104,12 +152,13 @@ function mergeDuties(rows) {
 }
 
 function resolvedEvents() {
-  return BASE_EVENTS.map(base => {
+  return currentBaseEvents().map(base => {
     const saved = eventDocs.get(base.id) || {};
     return {
       ...base,
       ...saved,
       id:base.id,
+      kind:"event",
       date:saved.date === "" ? null : (saved.date ?? base.date)
     };
   });
@@ -120,9 +169,9 @@ function dutyToTimeline(duty) {
     kind:"duty",
     id:duty.id,
     date:duty.date,
-    title:"Øving",
-    time:"",
-    details:"",
+    title:duty.title || "Øving",
+    time:duty.time || "",
+    details:duty.details || "",
     hoved:duty.hoved,
     junior:duty.junior,
     aspirant:duty.aspirant,
@@ -152,8 +201,8 @@ function privateLines(item) {
 }
 
 function renderTimelineCard(item) {
-  const dateLabel = item.date ? formatDate(item.date) : `${item.monthLabel || "Dato mangler"}`;
-  const typeLabel = item.kind === "duty" ? "Øving" : item.title;
+  const dateLabel = item.date ? formatDate(item.date) : "Dato mangler";
+  const typeLabel = item.title || "Øving";
   const editButton = approvedUser
     ? `<button class="edit-btn" type="button" data-edit-kind="${item.kind}" data-edit-id="${item.id}">Rediger</button>`
     : "";
@@ -163,11 +212,11 @@ function renderTimelineCard(item) {
       <div class="timeline-title-row">
         <div>
           <span class="timeline-type">${escapeHtml(typeLabel)}</span>
-          ${item.kind === "event" && item.time ? `<span class="timeline-time">${escapeHtml(item.time)}</span>` : ""}
+          ${item.time ? `<span class="timeline-time">${escapeHtml(item.time)}</span>` : ""}
         </div>
         ${editButton}
       </div>
-      ${item.kind === "event" && item.details ? `<p class="muted timeline-details">${escapeHtml(item.details)}</p>` : ""}
+      ${item.details ? `<p class="muted timeline-details">${escapeHtml(item.details)}</p>` : ""}
       <div class="timeline-private">${privateLines(item)}</div>
     </div>
   </article>`;
@@ -176,8 +225,10 @@ function renderTimelineCard(item) {
 function renderTimeline() {
   const allItems = timelineItems();
   const today = todayDateOnly();
-  const upcomingItems = allItems.filter(item => !item.date || parseDateOnly(item.date) >= today);
-  const pastItems = allItems.filter(item => item.date && parseDateOnly(item.date) < today);
+  const isPast = item => item.date ? parseDateOnly(item.date)<today :
+    item.monthKey && parseDateOnly(item.monthKey+"-01") < new Date(today.getFullYear(), today.getMonth(), 1);
+  const upcomingItems = allItems.filter(item => !isPast(item));
+  const pastItems = allItems.filter(isPast);
 
   const toggle = $("#togglePastBtn");
   toggle.hidden = pastItems.length === 0;
@@ -187,14 +238,15 @@ function renderTimeline() {
   const summary = $("#futureTimelineSummary");
   summary.textContent = `Kommende aktiviteter og vakter (${upcomingItems.length})`;
 
-  const visibleItems = showPast ? [...upcomingItems, ...pastItems].sort((a,b) =>
-    (a.date || "9999").localeCompare(b.date || "9999")) : upcomingItems;
+  const visibleItems = (showPast ? [...upcomingItems, ...pastItems] : upcomingItems).sort((a,b)=>
+    (a.date || (a.monthKey ? a.monthKey+"-99":"9999")).localeCompare(b.date || (b.monthKey ? b.monthKey+"-99":"9999")));
   const container = $("#timelineList");
   $("#timelineEmpty").hidden = visibleItems.length !== 0;
   let currentMonth = "";
   let html = "";
   visibleItems.forEach(item => {
-    const month = item.date ? monthName(item.date) : (item.monthLabel || "Uten dato");
+    const monthDate = item.date || (item.monthKey ? item.monthKey+"-01" : "");
+    const month = monthDate ? monthName(monthDate)+" "+monthDate.slice(0,4) : (item.monthLabel || "Uten dato");
     if (month !== currentMonth) {
       currentMonth = month;
       html += `<h3 class="month-heading">${escapeHtml(month.charAt(0).toUpperCase() + month.slice(1))}</h3>`;
@@ -217,7 +269,7 @@ function renderNext() {
     return;
   }
 
-  $("#nextItemTitle").textContent = `${formatDate(next.date)} · ${next.kind === "duty" ? "Øving" : next.title}`;
+  $("#nextItemTitle").textContent = `${formatDate(next.date)} · ${next.title || "Øving"}`;
   const time = next.time ? `<strong>${escapeHtml(next.time)}</strong>` : "";
   const details = next.details ? `<p class="muted">${escapeHtml(next.details)}</p>` : "";
   const dutiesAndAssignments = `<div class="timeline-private next-private">${privateLines(next)}</div>`;
@@ -232,8 +284,11 @@ function render() {
 }
 
 async function loadPrivateData() {
+  const userId=currentUser?.uid;
   const snapshot = await getDocs(dutiesCollection());
+  if(!approvedUser||currentUser?.uid!==userId)return;
   const rows = snapshot.docs.map(entry => ({ id:entry.id, ...entry.data() }));
+  privateRows=rows;
   duties = mergeDuties(rows);
   eventDocs = new Map(rows.filter(row => row.eventId).map(row => [row.eventId, row]));
   render();
@@ -275,7 +330,7 @@ function openDutyDialog(duty=null) {
 
 function openEventDialog(eventId) {
   if (!approvedUser) return;
-  const base = BASE_EVENTS.find(e => e.id === eventId);
+  const base = currentBaseEvents().find(e => e.id === eventId);
   if (!base) return;
   const saved = eventDocs.get(eventId) || {};
   const merged = { ...base, ...saved, date:saved.date === "" ? null : (saved.date ?? base.date) };
@@ -339,6 +394,7 @@ $("#dutyForm").addEventListener("submit", async event => {
   if (!date) return;
   await setDoc(dutyDocument(date), {
     date,
+    ...(!makeDefaultDuties().some(d=>d.date===date)?{manual:true}:{}),
     hoved:$("#hovedInput").value.trim(),
     junior:$("#juniorInput").value.trim(),
     aspirant:$("#aspirantInput").value.trim(),
@@ -382,6 +438,7 @@ $("#cancelEventImportBtn").addEventListener("click", () => $("#eventImportDialog
 
 $("#importForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if(currentRole!=="admin"||!db)return;
   const parsed = parseRows($("#importText").value, 5);
   if (parsed.errors.length) return $("#importResult").textContent = parsed.errors.join(" ");
   const batch = writeBatch(db);
@@ -393,9 +450,10 @@ $("#importForm").addEventListener("submit", async event => {
 
 $("#eventImportForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if(currentRole!=="admin"||!db)return;
   const parsed = parseRows($("#eventImportText").value, 7);
   if (parsed.errors.length) return $("#eventImportResult").textContent = parsed.errors.join(" ");
-  const valid = new Set(BASE_EVENTS.map(e => e.id));
+  const valid = new Set(currentBaseEvents().map(e => e.id));
   const bad = parsed.rows.find(([eventId]) => !valid.has(eventId));
   if (bad) return $("#eventImportResult").textContent = `Ukjent arrangement-id: ${bad[0]}`;
   const batch = writeBatch(db);
@@ -403,6 +461,170 @@ $("#eventImportForm").addEventListener("submit", async event => {
   await batch.commit();
   $("#eventImportResult").textContent = `${parsed.rows.length} arrangement oppdatert.`;
   await loadPrivateData();
+});
+
+let importSections=[], importRows=[], importBusy=false;
+const assignmentLabels={hoved:"Hovedkorps",junior:"Juniorkorps",aspirant:"Aspirantkorps",styre:"Styrevakt",komite:"Komité",mat:"Mat"};
+function localDateString(){
+  const now=new Date(), pad=n=>String(n).padStart(2,"0");
+  return now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate());
+}
+function activeSection(){return importSections[Number($("#scheduleSection").value)];}
+function refreshImportCount(){
+  const selected=importRows.filter(r=>r.include);
+  $("#scheduleCount").textContent=selected.length+" aktiviteter • "+selected.filter(r=>r.kind==="duty").length+" øvinger • "+selected.filter(r=>r.warnings.length).length+" med avvik";
+  $("#saveScheduleBtn").disabled=importBusy||!selected.length||!$("#scheduleWarningsAccepted").checked;
+}
+function drawImportRows(){
+  const container=$("#schedulePreview"); container.replaceChildren();
+  for(const row of importRows){
+    const card=document.createElement("article");
+    if(row.warnings.length)card.classList.add("has-warning");
+    const heading=document.createElement("div"); heading.className="row-title";
+    const title=document.createElement("strong");title.textContent="Rad "+row.row+" · "+row.monthKey;
+    const checkLabel=document.createElement("label");checkLabel.className="check-line";
+    const include=document.createElement("input");include.type="checkbox";include.checked=row.include;
+    checkLabel.append(include,document.createTextNode("Importer"));
+    heading.append(title,checkLabel);card.append(heading);
+    include.addEventListener("change",()=>{row.include=include.checked;card.classList.toggle("excluded",!row.include);$("#scheduleWarningsAccepted").checked=false;refreshImportCount();});
+    const grid=document.createElement("div");grid.className="two-column-fields";
+    function field(label,key,type="text"){
+      const wrap=document.createElement("label");wrap.textContent=label;
+      const input=document.createElement("input");input.type=type;input.value=row[key];
+      input.addEventListener("input",()=>{row[key]=input.value;$("#scheduleWarningsAccepted").checked=false;refreshImportCount();});
+      wrap.append(input);return wrap;
+    }
+    grid.append(field("Dato (kan stå tom for arrangement)","date","date"));
+    const kindWrap=document.createElement("label");kindWrap.textContent="Type";
+    const kind=document.createElement("select");kind.add(new Option("Øving","duty"));kind.add(new Option("Arrangement / fridag","event"));kind.value=row.kind;
+    kind.addEventListener("change",()=>{row.kind=kind.value;$("#scheduleWarningsAccepted").checked=false;refreshImportCount();});
+    kindWrap.append(kind);grid.append(kindWrap);card.append(grid);
+    card.append(field("Aktivitet","title"),field("Klokkeslett","time"),field("Informasjon (synlig for alle)","details"));
+    if(row.warnings.length){const warning=document.createElement("p");warning.className="warning-line";warning.textContent=row.warnings.join(" ");card.append(warning);}
+    const assignments=Object.entries(row.assignments).filter(([,v])=>v).map(([k,v])=>assignmentLabels[k]+": "+v);
+    if(assignments.length){const names=document.createElement("p");names.className="row-private";names.textContent="Vakter (kun medlemmer): "+assignments.join(" · ");card.append(names);}
+    card.hidden=$("#scheduleOnlyWarnings").checked&&!row.warnings.length;
+    container.append(card);
+  }
+  refreshImportCount();
+}
+function rebuildImportPreview(resetYear=false){
+  const section=activeSection(); if(!section)return;
+  const suggested=suggestedYear(section);
+  if(resetYear)$("#scheduleYear").value=suggested;
+  const year=Number($("#scheduleYear").value);
+  $("#scheduleYearNote").textContent=suggested!==section.year?
+    "Overskriften i Excel sier "+section.year+", men ukedagene passer best med "+suggested+". Kontroller året.":
+    "Kontroller at året og semesteret stemmer.";
+  $("#scheduleWarningsAccepted").checked=false;
+  $("#scheduleImportResult").textContent="";
+  if(!Number.isInteger(year)||year<2024||year>2099){importRows=[];$("#schedulePreview").replaceChildren();refreshImportCount();return;}
+  importRows=parseSection(section,year);
+  drawImportRows();
+}
+function setImportBusy(busy){
+  importBusy=busy;
+  for(const id of ["scheduleFile","scheduleSection","scheduleYear","scheduleWarningsAccepted","scheduleOverwriteAssignments","scheduleOnlyWarnings","closeScheduleImportBtn","cancelScheduleImportBtn"])$("#"+id).disabled=busy;
+  for(const input of $("#schedulePreview").querySelectorAll("input,select"))input.disabled=busy;
+  refreshImportCount();
+}
+$("#importScheduleBtn").addEventListener("click",()=>{
+  if(currentRole!=="admin")return;
+  $("#scheduleImportForm").reset(); importSections=[]; importRows=[];
+  $("#schedulePreview").replaceChildren(); $("#scheduleOptions").hidden=true;
+  $("#scheduleImportResult").textContent=scheduleReadable?"":"Hvis lagring feiler, må Firebase-reglene for terminlisten publiseres.";
+  $("#saveScheduleBtn").disabled=true;
+  $("#scheduleImportDialog").showModal();
+});
+for(const id of ["closeScheduleImportBtn","cancelScheduleImportBtn"])$("#"+id).addEventListener("click",()=>{if(!importBusy)$("#scheduleImportDialog").close();});
+$("#scheduleImportDialog").addEventListener("cancel",e=>{if(importBusy)e.preventDefault();});
+$("#scheduleFile").addEventListener("change",async ()=>{
+  const file=$("#scheduleFile").files[0]; importSections=[]; importRows=[];
+  $("#scheduleOptions").hidden=true; $("#schedulePreview").replaceChildren();
+  $("#scheduleImportResult").textContent=""; refreshImportCount();
+  if(!file)return;
+  setImportBusy(true);
+  try{
+    importSections=await readWorkbook(file);
+    if(!importSections.length)throw new Error("Fant ingen terminliste i forventet Excel-oppsett. Arket må ha semesteroverskrift og månedsrader som den publiserte terminlisten.");
+    $("#scheduleSection").replaceChildren();
+    importSections.forEach((section,i)=>$("#scheduleSection").add(new Option(section.label+" ("+section.sheet+")",String(i))));
+    // Default to the latest term in the workbook, not the obsolete first sheet.
+    let best=0;
+    importSections.forEach((s,i)=>{const rank=v=>suggestedYear(v)*2+(v.season==="haust"?1:0);if(rank(s)>=rank(importSections[best]))best=i;});
+    $("#scheduleSection").value=String(best);
+    $("#scheduleOptions").hidden=false;
+    rebuildImportPreview(true);
+  } catch(error){$("#scheduleImportResult").textContent=error.message||"Kunne ikke lese Excel-filen.";}
+  finally{setImportBusy(false);}
+});
+$("#scheduleSection").addEventListener("change",()=>rebuildImportPreview(true));
+$("#scheduleYear").addEventListener("change",()=>rebuildImportPreview());
+$("#scheduleWarningsAccepted").addEventListener("change",refreshImportCount);
+$("#scheduleOnlyWarnings").addEventListener("change",()=>{
+  const only=$("#scheduleOnlyWarnings").checked;
+  [...$("#schedulePreview").children].forEach((card,i)=>card.hidden=only&&!importRows[i].warnings.length);
+});
+$("#scheduleImportForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(importBusy||currentRole!=="admin"||!db||!$("#scheduleWarningsAccepted").checked)return;
+  if(!scheduleReadable){$("#scheduleImportResult").textContent="Terminlisten i Firebase er ikke tilgjengelig. Publiser de nye Firestore-reglene og last appen på nytt.";return;}
+  const section=activeSection(),year=Number($("#scheduleYear").value);
+  if(!section||!Number.isInteger(year)||year<2024||year>2099)return;
+  const key=seasonKey(year,section.season), today=localDateString(), userId=currentUser?.uid;
+  const overwrite=$("#scheduleOverwriteAssignments").checked;
+  let selected;
+  try{selected=prepareImport(importRows,key,seasonItems(key),today);}
+  catch(error){$("#scheduleImportResult").textContent=error.message;return;}
+  const previous=seasonItems(key);
+  const removed=previous.filter(old=>!selected.items.some(item=>item.id===old.id)).length;
+  if(!window.confirm("Vil du importere "+selected.entries.length+" aktiviteter for "+(section.season==="var"?"våren ":"høsten ")+year+"?"+
+    (removed?" "+removed+" tidligere oppførte aktiviteter som ikke er med i filen, fjernes fra kommende terminliste. Vaktdokumentene beholdes.":"") +
+    (overwrite?" Utfylte Excel-vakter erstatter eksisterende vakter.":" Eksisterende vakter beholdes.")))return;
+  setImportBusy(true);$("#scheduleImportResult").textContent="Lagrer terminlisten og vaktene …";
+  let committed=false;
+  try{
+    const result=await runTransaction(db,async transaction=>{
+      const scheduleRef=scheduleDocument(key);
+      const current=await transaction.get(scheduleRef);
+      const latest=current.exists()?sanitizeSchedule(current.data(),key):previous;
+      // Recompute against latest data, without deleting historical items or overwriting newer assignments.
+      const plan=prepareImport(importRows,key,latest,today);
+      // Abort if another admin changed the published list after the preview.
+      const fingerprint=items=>JSON.stringify(items.map(({id,kind,date,monthKey,title,time,details})=>[id,kind,date,monthKey,title,time,details]));
+      if(fingerprint(latest)!==fingerprint(previous))throw new Error("Terminlisten ble endret mens du arbeidet. Lukk og åpne importen på nytt.");
+      const refs=plan.entries.map(({item})=>item.kind==="duty"?dutyDocument(item.date):eventDocument(item.id));
+      const snapshots=await Promise.all(refs.map(ref=>transaction.get(ref)));
+      const publicList=plan.items.map(({id,kind,date,monthKey,title,time,details})=>({id,kind,date:date||null,monthKey,title,time:time||"",details:details||""}));
+      // A single transaction makes the public calendar and private assignments update together.
+      transaction.set(scheduleRef,{items:publicList,updatedAt:serverTimestamp()});
+      let changed=0;
+      plan.entries.forEach(({item,assignments},i)=>{
+        const old=snapshots[i].data()||{}, patch={};
+        for(const [name,value] of Object.entries(assignments)){
+          if(value&&(overwrite||!old[name]))patch[name]=value;
+        }
+        if(Object.keys(patch).length)changed++;
+        if(item.kind==="event"){
+          // Replace old event metadata with the confirmed public schedule without erasing private fields.
+          Object.assign(patch,{eventId:item.id,date:item.date||"",title:item.title,time:item.time,details:item.details});
+        }else if(Object.keys(patch).length)patch.date=item.date;
+        if(Object.keys(patch).length)transaction.set(refs[i],{...patch,updatedAt:serverTimestamp(),updatedBy:userId},{merge:true});
+      });
+      return {publicList, count:plan.entries.length, changed};
+    });
+    committed=true;
+    schedules.set(key,result.publicList);
+    duties=mergeDuties(privateRows);render();
+    const status=result.count+" aktiviteter importert. Vakter oppdatert på "+result.changed+" aktiviteter.";
+    $("#scheduleImportResult").textContent=status;
+    try{await loadPrivateData();}catch(error){console.error(error);$("#scheduleImportResult").textContent=status+" Last siden på nytt for å se oppdaterte vakter.";}
+    $("#scheduleOptions").hidden=true;importRows=[];$("#scheduleFile").value="";
+  }catch(error){
+    console.error(error);
+    $("#scheduleImportResult").textContent=committed?"Terminlisten er lagret. Last siden på nytt.":error.code==="permission-denied"?
+      "Lagring avvist. Kontroller administratorrollen og publiser de nye Firestore-reglene. Ingen data ble endret.":(error.message||"Kunne ikke importere. Ingen data ble endret.");
+  }finally{setImportBusy(false);}
 });
 
 if (!firebaseReady) {
@@ -414,10 +636,12 @@ if (!firebaseReady) {
   const app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
+  listenPublicSchedule();
   onAuthStateChanged(auth, async user => {
     currentUser = user;
     approvedUser = false;
     currentRole = null;
+    privateRows = [];
     duties = makeDefaultDuties();
     eventDocs = new Map();
     showPast = false;
@@ -438,3 +662,4 @@ if (!firebaseReady) {
     }
   });
 }
+
