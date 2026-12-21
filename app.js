@@ -58,7 +58,7 @@ let eventDocs = new Map();
 let activeView = "home";
 const viewHashes = {
   home:"#home", calendar:"#timelineSection", duties:"#vakter",
-  history:"#tidligere", account:"#profileSection", import:"#adminSection"
+  history:"#tidligere", events:"#arrangement", account:"#profileSection", import:"#adminSection"
 };
 function viewFromHash() {
   return Object.keys(viewHashes).find(key=>viewHashes[key]===location.hash) || "home";
@@ -67,14 +67,15 @@ function updateView() {
   // Do not expose administrator controls while the member role is unknown.
   const allowedView=activeView==="import"&&currentRole!=="admin"?"account":activeView;
   $("#nextSection").hidden=allowedView!=="home";
-  $("#timelineSection").hidden=!["calendar","duties","history"].includes(allowedView);
+  $("#homeArrangements").hidden=allowedView!=="home";
+  $("#timelineSection").hidden=!["calendar","duties","history","events"].includes(allowedView);
   $("#profileSection").hidden=allowedView!=="account";
   $("#corpsSection").hidden=allowedView!=="duties";
   $("#addDutyBtn").hidden=allowedView!=="duties"||!approvedUser;
   $("#adminSection").hidden=allowedView!=="import";
   $("#importNav").hidden=currentRole!=="admin";
   document.querySelectorAll(".bottom-nav [data-view]").forEach(link=>{
-    const selected=link.dataset.view===allowedView;
+    const selected=link.dataset.view===(allowedView==="events"?"calendar":allowedView);
     link.classList.toggle("active",selected);
     if(selected)link.setAttribute("aria-current","page");
     else link.removeAttribute("aria-current");
@@ -238,7 +239,7 @@ function renderTimelineCard(item) {
   const editButton = approvedUser
     ? `<button class="edit-btn" type="button" data-edit-kind="${item.kind}" data-edit-id="${item.id}">Rediger</button>`
     : "";
-  return `<article class="timeline-card ${item.kind}">
+  return `<article class="timeline-card ${item.kind}" id="activity-${item.kind}-${escapeHtml(item.id)}" tabindex="-1">
     <div class="timeline-date">${escapeHtml(dateLabel)}</div>
     <div class="timeline-content">
       <div class="timeline-title-row">
@@ -254,22 +255,76 @@ function renderTimelineCard(item) {
   </article>`;
 }
 
+function isPastItem(item, today=todayDateOnly()) {
+  return item.date ? parseDateOnly(item.date)<today :
+    Boolean(item.monthKey && parseDateOnly(item.monthKey+"-01") < new Date(today.getFullYear(), today.getMonth(), 1));
+}
+
+function isMajorEvent(item) {
+  // Excel distinguishes rehearsal and event/free-day; remove free days and routine rehearsals
+  // without requiring manual categories or hard-coded dates for the other events.
+  if (item.kind !== "event") return false;
+  const title=(item.title||"").toLocaleLowerCase("nb-NO").trim();
+  return Boolean(title) && !/ferie|fridag|skolefri|skulefri|helligdag|heilagdag|planleggingsdag|ingen (?:ordinær )?[øo]v|[øo]ving (?:utgår|utg[åa]r|avlyst)|^(?:fri|avlyst|stengt)(?:$|[\s.!–-])|^([øo]ving|felles[øo]ving|ekstra[øo]ving)(?:$|[\s.!–-])/i.test(title);
+}
+
+function upcomingMajorEvents() {
+  const today=todayDateOnly();
+  const key=item=>item.date||(item.monthKey?item.monthKey+"-99":"9999");
+  return timelineItems().filter(item=>isMajorEvent(item)&&!isPastItem(item,today))
+    .sort((a,b)=>key(a).localeCompare(key(b)));
+}
+
+function renderEventShortcuts() {
+  const seen=new Set();
+  const items=upcomingMajorEvents().filter(item=>{
+    const title=item.title.trim().toLocaleLowerCase("nb-NO");
+    if(seen.has(title))return false;
+    seen.add(title);
+    return true;
+  }).slice(0,4);
+  $("#allEventsBtn").hidden=items.length===0;
+  const container=$("#eventShortcuts");
+  container.replaceChildren();
+  if (!items.length) {
+    const empty=document.createElement("p");
+    empty.className="event-shortcuts-empty";
+    empty.textContent="Ingen større arrangement planlagt ennå.";
+    container.append(empty);
+    return;
+  }
+  for (const item of items) {
+    const btn=document.createElement("button");
+    btn.type="button";
+    btn.className="event-shortcut";
+    btn.dataset.eventId=item.id;
+    const name=document.createElement("strong");
+    name.textContent=item.title;
+    const date=document.createElement("span");
+    date.textContent=item.date
+      ? new Intl.DateTimeFormat("nb-NO",{day:"numeric",month:"short"}).format(parseDateOnly(item.date))
+      : item.monthKey ? monthName(item.monthKey+"-01")+" · dato kommer" : "Dato kommer";
+    btn.append(name,date);
+    container.append(btn);
+  }
+}
+
 function renderTimeline() {
   const allItems = timelineItems();
   const today = todayDateOnly();
-  const isPast = item => item.date ? parseDateOnly(item.date)<today :
-    item.monthKey && parseDateOnly(item.monthKey+"-01") < new Date(today.getFullYear(), today.getMonth(), 1);
+  const isPast = item => isPastItem(item,today);
   const upcomingItems = allItems.filter(item => !isPast(item));
   const pastItems = allItems.filter(isPast);
 
   const historyView=activeView==="history";
-  $("#timelineTitle").textContent=historyView?"Tidligere vakter":activeView==="duties"?"Vakter":"Terminliste";
+  const eventsView=activeView==="events";
+  $("#timelineTitle").textContent=historyView?"Tidligere vakter":eventsView?"Større arrangement":activeView==="duties"?"Vakter":"Terminliste";
   const sortKey = item => item.date || (item.monthKey ? item.monthKey+"-99" : "9999");
-  const visibleItems = (historyView ? pastItems : upcomingItems).sort((a,b)=>
+  const visibleItems = (historyView ? pastItems : eventsView ? upcomingItems.filter(isMajorEvent) : upcomingItems).sort((a,b)=>
     historyView?sortKey(b).localeCompare(sortKey(a)):sortKey(a).localeCompare(sortKey(b)));
   const container = $("#timelineList");
   $("#timelineEmpty").hidden = visibleItems.length !== 0;
-  $("#timelineEmpty").textContent=historyView?"Ingen tidligere aktiviteter eller vakter.":"Ingen kommende aktiviteter.";
+  $("#timelineEmpty").textContent=historyView?"Ingen tidligere aktiviteter eller vakter.":eventsView?"Ingen større arrangement planlagt ennå.":"Ingen kommende aktiviteter.";
   let currentMonth = "";
   let html = "";
   visibleItems.forEach(item => {
@@ -309,6 +364,7 @@ function renderNext() {
 
 function render() {
   renderNext();
+  renderEventShortcuts();
   renderTimeline();
   $("#addDutyBtn").disabled = !approvedUser;
   updateView();
@@ -402,6 +458,17 @@ $("#loginBtn").addEventListener("click", async () => {
 $("#logoutBtn").addEventListener("click", async () => { if (auth) await signOut(auth); });
 $("#addDutyBtn").addEventListener("click", () => openDutyDialog());
 $("#jumpToTimelineBtn").addEventListener("click", () => navigate("calendar"));
+$("#allEventsBtn").addEventListener("click", () => navigate("events"));
+$("#eventShortcuts").addEventListener("click", event => {
+  const button=event.target.closest("[data-event-id]");
+  if(!button) return;
+  navigate("events");
+  const card=document.getElementById("activity-event-"+button.dataset.eventId);
+  if(card){
+    card.focus({preventScroll:true});
+    card.scrollIntoView({block:"start",behavior:"auto"});
+  }
+});
 $("#heroEditBtn").addEventListener("click",()=>{
   if(!approvedUser)return;
   const next=nextTimelineItem();

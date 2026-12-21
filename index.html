@@ -10,13 +10,13 @@
   <title>Skulemusikken</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261221-2" />
+  <link rel="stylesheet" href="styles.css?v=20261221-3" />
 </head>
 <body>
   <header class="topbar" id="home">
     <div class="brand-block">
       <div class="header-mark" aria-hidden="true">
-        <svg viewBox="0 0 64 64"><path d="M40 8v31.5a10.5 10.5 0 1 1-5-9V16l21-5v20.5a10.5 10.5 0 1 1-5-9V7L40 8Z" fill="currentColor"/></svg>
+        <img src="assets/korpsmerke.webp" width="48" height="48" alt="" />
       </div>
       <div><h1>Skulemusikken</h1><p class="brand-subtitle">Samnanger skulemusikklag</p></div>
     </div>
@@ -62,6 +62,19 @@
       <button class="hero-link" id="jumpToTimelineBtn" type="button">Se hele terminlista <span aria-hidden="true">›</span></button>
     </section>
 
+
+    <section id="homeArrangements" class="home-arrangements" aria-labelledby="arrangementHeading">
+      <div class="arrangement-heading">
+        <h2 id="arrangementHeading">Større arrangement</h2>
+        <button id="allEventsBtn" class="arrangement-all" type="button">Se alle <span aria-hidden="true">›</span></button>
+      </div>
+      <div id="eventShortcuts" class="event-shortcuts" aria-live="polite"></div>
+      <a class="arrangement-portal-link" href="https://ssml-arrangement.vercel.app/" target="_blank" rel="noopener noreferrer">
+        <span class="portal-icon" aria-hidden="true">▦</span>
+        <span>Arrangementsportalen</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6-9 9m7-1v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+    </section>
 
     <section id="timelineSection" class="timeline-section" aria-labelledby="timelineTitle" hidden>
       <div class="section-heading">
@@ -212,7 +225,7 @@
   </dialog>
 
   <script src="firebase-config.js?v=20260826-3"></script>
-  <script type="module" src="app.js?v=20261221-2"></script>
+  <script type="module" src="app.js?v=20261221-3"></script>
 </body>
 </html>
 
