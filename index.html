@@ -10,21 +10,23 @@
   <title>Skulemusikken</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
-  <link rel="stylesheet" href="styles.css?v=20261221-1" />
+  <link rel="stylesheet" href="styles.css?v=20261221-2" />
 </head>
 <body>
   <header class="topbar" id="home">
     <div class="brand-block">
-      <p class="eyebrow">Samnanger skulemusikklag</p>
-      <h1>Skulemusikken</h1>
+      <div class="header-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64"><path d="M40 8v31.5a10.5 10.5 0 1 1-5-9V16l21-5v20.5a10.5 10.5 0 1 1-5-9V7L40 8Z" fill="currentColor"/></svg>
+      </div>
+      <div><h1>Skulemusikken</h1><p class="brand-subtitle">Samnanger skulemusikklag</p></div>
     </div>
-    <div class="header-mark" aria-hidden="true">
-      <svg viewBox="0 0 64 64" role="img"><path d="M40 8v31.5a10.5 10.5 0 1 1-5-9V16l21-5v20.5a10.5 10.5 0 1 1-5-9V7L40 8Z" fill="currentColor"/></svg>
-    </div>
+    <a class="header-account" href="#profileSection" aria-label="Konto">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.5-4.1 2.8-6.2 7-6.2s6.5 2.1 7 6.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </a>
   </header>
 
   <main class="page">
-    <section class="auth-card" id="profileSection" aria-live="polite">
+    <section class="auth-card" id="profileSection" aria-live="polite" hidden>
       <div class="avatar" aria-hidden="true">♪</div>
       <div class="auth-copy">
         <strong>Konto</strong>
@@ -36,7 +38,7 @@
       </div>
     </section>
 
-    <button id="addDutyBtn" class="primary-btn quick-add" type="button">
+    <button id="addDutyBtn" class="primary-btn quick-add" type="button" hidden>
       <span class="quick-plus" aria-hidden="true">+</span>
       <span>Legg til vakt</span>
       <span class="quick-arrow" aria-hidden="true">›</span>
@@ -49,7 +51,11 @@
             <svg viewBox="0 0 24 24"><path d="M7 2v3M17 2v3M3.5 9h17M5.5 4h13a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           </span>
           <p class="eyebrow">Neste på terminlista</p>
+          <button id="heroEditBtn" class="hero-edit-btn" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 6.5l4 4M4 20l4.5-1 12-12-3.5-3.5-12 12L4 20Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>Rediger
+          </button>
         </div>
+        <p id="nextItemDate" class="hero-date"></p>
         <h2 id="nextItemTitle">Laster…</h2>
         <div id="nextItemSummary" aria-live="polite"></div>
       </div>
@@ -57,20 +63,17 @@
     </section>
 
 
-    <section id="timelineSection" class="timeline-section" aria-labelledby="timelineTitle">
+    <section id="timelineSection" class="timeline-section" aria-labelledby="timelineTitle" hidden>
       <div class="section-heading">
         <div>
-          <p class="eyebrow">Øvinger og arrangementer</p>
           <h2 id="timelineTitle">Terminliste</h2>
-          <p class="muted">Øvinger, seminarer, konserter og vakter samlet på ett sted.</p>
         </div>
-        <button id="togglePastBtn" class="secondary-btn compact-btn" type="button" hidden>Vis tidligere</button>
       </div>
-      <details id="futureTimelineDetails" class="future-timeline"><summary id="futureTimelineSummary">Vis kommende aktiviteter og vakter</summary><div id="timelineList" class="timeline-list" aria-live="polite"></div></details>
+      <div id="timelineList" class="timeline-list" aria-live="polite"></div>
       <div id="timelineEmpty" class="empty-state" hidden>Ingen punkter å vise.</div>
     </section>
 
-    <section id="corpsSection" aria-labelledby="corpsTitle">
+    <section id="corpsSection" aria-labelledby="corpsTitle" hidden>
       <div class="section-heading">
         <div>
           <p class="eyebrow">Faste tider</p>
@@ -87,7 +90,7 @@
 
     <section id="adminSection" hidden>
       <div class="section-heading">
-        <div><p class="eyebrow">Admin</p><h2>Import</h2></div>
+        <div><h2>Import</h2></div>
       </div>
       <div class="admin-actions">
         <button id="importScheduleBtn" class="primary-btn" type="button">Importer terminliste (Excel)</button>
@@ -98,17 +101,23 @@
   </main>
 
   <nav class="bottom-nav" aria-label="Hovedmeny">
-    <a href="#home" class="nav-item active" aria-label="Hjem">
+    <a href="#home" data-view="home" class="nav-item active" aria-label="Hjem" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.2 12 4l9 7.2V21h-6v-6H9v6H3v-9.8Z" fill="currentColor"/></svg><span>Hjem</span>
     </a>
-    <a href="#timelineSection" class="nav-item" aria-label="Terminliste">
+    <a href="#timelineSection" data-view="calendar" class="nav-item" aria-label="Terminliste">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3M17 3v3M4 9h16M5.5 5h13A1.5 1.5 0 0 1 20 6.5v13A1.5 1.5 0 0 1 18.5 21h-13A1.5 1.5 0 0 1 4 19.5v-13A1.5 1.5 0 0 1 5.5 5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Terminliste</span>
     </a>
-    <a href="#nextSection" class="nav-item" aria-label="Vakter">
+    <a href="#vakter" data-view="duties" class="nav-item" aria-label="Vakter">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm8-1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM2.5 19c.4-3.3 2.2-5 5.5-5s5.1 1.7 5.5 5M13 14.4c.8-.9 1.9-1.4 3.4-1.4 2.8 0 4.4 1.5 4.8 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Vakter</span>
     </a>
-    <a href="#profileSection" class="nav-item" aria-label="Konto">
+    <a href="#tidligere" data-view="history" class="nav-item" aria-label="Tidligere vakter" id="historyNav">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5m4 0v4l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Tidligere</span>
+    </a>
+    <a href="#profileSection" data-view="account" class="nav-item" aria-label="Konto">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 20c.5-4.1 2.8-6.2 7-6.2s6.5 2.1 7 6.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Konto</span>
+    </a>
+    <a href="#adminSection" data-view="import" class="nav-item" aria-label="Import" id="importNav" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Import</span>
     </a>
   </nav>
 
@@ -203,7 +212,8 @@
   </dialog>
 
   <script src="firebase-config.js?v=20260826-3"></script>
-  <script type="module" src="app.js?v=20261221-1"></script>
+  <script type="module" src="app.js?v=20261221-2"></script>
 </body>
 </html>
+
 
