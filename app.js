@@ -55,7 +55,39 @@ let scheduleReadable = false;
 let privateRows = [];
 let duties = makeDefaultDuties();
 let eventDocs = new Map();
-let showPast = false;
+let activeView = "home";
+const viewHashes = {
+  home:"#home", calendar:"#timelineSection", duties:"#vakter",
+  history:"#tidligere", account:"#profileSection", import:"#adminSection"
+};
+function viewFromHash() {
+  return Object.keys(viewHashes).find(key=>viewHashes[key]===location.hash) || "home";
+}
+function updateView() {
+  // Do not expose administrator controls while the member role is unknown.
+  const allowedView=activeView==="import"&&currentRole!=="admin"?"account":activeView;
+  $("#nextSection").hidden=allowedView!=="home";
+  $("#timelineSection").hidden=!["calendar","duties","history"].includes(allowedView);
+  $("#profileSection").hidden=allowedView!=="account";
+  $("#corpsSection").hidden=allowedView!=="duties";
+  $("#addDutyBtn").hidden=allowedView!=="duties"||!approvedUser;
+  $("#adminSection").hidden=allowedView!=="import";
+  $("#importNav").hidden=currentRole!=="admin";
+  document.querySelectorAll(".bottom-nav [data-view]").forEach(link=>{
+    const selected=link.dataset.view===allowedView;
+    link.classList.toggle("active",selected);
+    if(selected)link.setAttribute("aria-current","page");
+    else link.removeAttribute("aria-current");
+  });
+}
+function navigate(view) {
+  if(!viewHashes[view])return;
+  if(view==="import"&&currentRole!=="admin")view="account";
+  activeView=view;
+  if(location.hash!==viewHashes[view]) history.pushState(null,"",viewHashes[view]);
+  updateView();renderTimeline();
+  window.scrollTo({top:0,behavior:"auto"});
+}
 
 function dutiesCollection() { return collection(db, ...APP_ROOT, "duties"); }
 function dutyDocument(date) { return doc(db, ...APP_ROOT, "duties", date); }
@@ -191,13 +223,13 @@ function timelineItems() {
 }
 
 function privateLines(item) {
-  if (!approvedUser) return `<p class="muted">Logg inn for å se vakter og komité.</p>`;
+  if (!approvedUser) return `<p class="muted">Logg inn for å se vakter og komité.</p><a class="private-login" href="#profileSection">Logg inn</a>`;
   const fields = [
-    ["Hovedkorps", item.hoved], ["Juniorkorps", item.junior], ["Aspirantkorps", item.aspirant],
-    ["Styrevakt", item.styre], ["Komité", item.komite], ["Mat", item.mat]
-  ].filter(([,value]) => value);
+    ["Hovedkorps", item.hoved, "hoved"], ["Juniorkorps", item.junior, "junior"], ["Aspirantkorps", item.aspirant, "aspirant"],
+    ["Styrevakt", item.styre, "styre"], ["Komité", item.komite, "komite"], ["Mat", item.mat, "mat"]
+  ].filter(([,value,role])=>value || (item.kind==="duty"&&["hoved","junior","aspirant","styre"].includes(role)));
   if (!fields.length) return `<p class="muted">Ingen vakt/komité er oppgitt.</p>`;
-  return fields.map(([label,value]) => `<div class="timeline-meta"><strong>${label}</strong><span>${escapeHtml(value)}</span></div>`).join("");
+  return fields.map(([label,value,role]) => `<div class="timeline-meta role-${role}"><strong>${label}</strong><span class="${value?"":"unassigned"}">${escapeHtml(value||"Ikke tildelt")}</span></div>`).join("");
 }
 
 function renderTimelineCard(item) {
@@ -230,18 +262,14 @@ function renderTimeline() {
   const upcomingItems = allItems.filter(item => !isPast(item));
   const pastItems = allItems.filter(isPast);
 
-  const toggle = $("#togglePastBtn");
-  toggle.hidden = pastItems.length === 0;
-  toggle.textContent = showPast ? "Skjul tidligere" : `Vis tidligere (${pastItems.length})`;
-
-  const details = $("#futureTimelineDetails");
-  const summary = $("#futureTimelineSummary");
-  summary.textContent = `Kommende aktiviteter og vakter (${upcomingItems.length})`;
-
-  const visibleItems = (showPast ? [...upcomingItems, ...pastItems] : upcomingItems).sort((a,b)=>
-    (a.date || (a.monthKey ? a.monthKey+"-99":"9999")).localeCompare(b.date || (b.monthKey ? b.monthKey+"-99":"9999")));
+  const historyView=activeView==="history";
+  $("#timelineTitle").textContent=historyView?"Tidligere vakter":activeView==="duties"?"Vakter":"Terminliste";
+  const sortKey = item => item.date || (item.monthKey ? item.monthKey+"-99" : "9999");
+  const visibleItems = (historyView ? pastItems : upcomingItems).sort((a,b)=>
+    historyView?sortKey(b).localeCompare(sortKey(a)):sortKey(a).localeCompare(sortKey(b)));
   const container = $("#timelineList");
   $("#timelineEmpty").hidden = visibleItems.length !== 0;
+  $("#timelineEmpty").textContent=historyView?"Ingen tidligere aktiviteter eller vakter.":"Ingen kommende aktiviteter.";
   let currentMonth = "";
   let html = "";
   visibleItems.forEach(item => {
@@ -263,14 +291,17 @@ function nextTimelineItem() {
 
 function renderNext() {
   const next = nextTimelineItem();
+  $("#heroEditBtn").hidden=!approvedUser||!next;
   if (!next) {
-    $("#nextItemTitle").textContent = "Ingen flere daterte punkt";
+    $("#nextItemDate").textContent = "";
+    $("#nextItemTitle").textContent = "Ingen kommende aktiviteter";
     $("#nextItemSummary").innerHTML = "";
     return;
   }
-
-  $("#nextItemTitle").textContent = `${formatDate(next.date)} · ${next.title || "Øving"}`;
-  const time = next.time ? `<strong>${escapeHtml(next.time)}</strong>` : "";
+  const date = formatDate(next.date);
+  $("#nextItemDate").textContent=date.charAt(0).toUpperCase()+date.slice(1);
+  $("#nextItemTitle").textContent = next.title || "Øving";
+  const time = next.time ? `<strong class="hero-time">${escapeHtml(next.time)}</strong>` : "";
   const details = next.details ? `<p class="muted">${escapeHtml(next.details)}</p>` : "";
   const dutiesAndAssignments = `<div class="timeline-private next-private">${privateLines(next)}</div>`;
   $("#nextItemSummary").innerHTML = `${time}${details}${dutiesAndAssignments}`;
@@ -280,7 +311,7 @@ function render() {
   renderNext();
   renderTimeline();
   $("#addDutyBtn").disabled = !approvedUser;
-  $("#adminSection").hidden = currentRole !== "admin";
+  updateView();
 }
 
 async function loadPrivateData() {
@@ -296,6 +327,7 @@ async function loadPrivateData() {
 
 async function checkMembership(user) {
   const memberSnap = await getDoc(memberDocument(user.uid));
+  if(currentUser?.uid!==user.uid)return;
   approvedUser = memberSnap.exists();
   currentRole = approvedUser ? (memberSnap.data()?.role || "member") : null;
   if (!approvedUser) {
@@ -369,8 +401,32 @@ $("#loginBtn").addEventListener("click", async () => {
 });
 $("#logoutBtn").addEventListener("click", async () => { if (auth) await signOut(auth); });
 $("#addDutyBtn").addEventListener("click", () => openDutyDialog());
-$("#jumpToTimelineBtn").addEventListener("click", () => $("#timelineSection").scrollIntoView({ behavior:"smooth" }));
-$("#togglePastBtn").addEventListener("click", () => { showPast = !showPast; renderTimeline(); });
+$("#jumpToTimelineBtn").addEventListener("click", () => navigate("calendar"));
+$("#heroEditBtn").addEventListener("click",()=>{
+  if(!approvedUser)return;
+  const next=nextTimelineItem();
+  if(!next)return;
+  if(next.kind==="duty") {
+    const duty=duties.find(d=>d.id===next.id);
+    if(duty)openDutyDialog(duty);
+  }else openEventDialog(next.id);
+});
+document.querySelector(".bottom-nav").addEventListener("click",event=>{
+  const link=event.target.closest("[data-view]");
+  if(!link)return;
+  event.preventDefault();navigate(link.dataset.view);
+});
+$(".header-account").addEventListener("click",event=>{event.preventDefault();navigate("account");});
+$("#nextItemSummary").addEventListener("click",event=>{
+  if(event.target.closest(".private-login")){event.preventDefault();navigate("account");}
+});
+$("#timelineList").addEventListener("click",event=>{
+  if(event.target.closest(".private-login")){event.preventDefault();navigate("account");}
+});
+window.addEventListener("hashchange",()=>{activeView=viewFromHash();updateView();renderTimeline();window.scrollTo(0,0);});
+window.addEventListener("popstate",()=>{activeView=viewFromHash();updateView();renderTimeline();window.scrollTo(0,0);});
+activeView=viewFromHash();
+updateView();
 $("#closeDutyBtn").addEventListener("click", () => $("#dutyDialog").close());
 $("#cancelDutyBtn").addEventListener("click", () => $("#dutyDialog").close());
 $("#closeEventEditBtn").addEventListener("click", () => $("#eventEditDialog").close());
@@ -644,9 +700,10 @@ if (!firebaseReady) {
     privateRows = [];
     duties = makeDefaultDuties();
     eventDocs = new Map();
-    showPast = false;
+    if(!user && activeView==="import"){activeView="account";history.replaceState(null,"",viewHashes.account);}
     $("#loginBtn").hidden = Boolean(user);
     $("#logoutBtn").hidden = !user;
+    render();
     if (!user) {
       setAuthStatus("Logg inn for å se vakter og redigere terminlista.");
       render();
@@ -662,4 +719,5 @@ if (!firebaseReady) {
     }
   });
 }
+
 
